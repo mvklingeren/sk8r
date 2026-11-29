@@ -17,7 +17,12 @@ export interface CustomCluster {
 	name: string;
 	skipTLSVerify: boolean;
 	isCurrent?: boolean;
+	// Unset means true: clusters saved before these flags existed were always remembered
+	rememberServer?: boolean;
+	rememberToken?: boolean;
 }
+
+export type RememberOptions = Pick<CustomCluster, 'rememberServer' | 'rememberToken'>;
 
 export interface ClusterState {
 	contexts: ClusterContext[];
@@ -31,6 +36,27 @@ export interface ClusterState {
 const STORAGE_KEY = 'k8s-custom-clusters';
 const CURRENT_CLUSTER_KEY = 'k8s-current-cluster-id';
 
+// localStorage survives browser restarts; what the user chose not to remember goes to sessionStorage (this tab only)
+export function splitForStorage(clusters: CustomCluster[]) {
+	return {
+		local: clusters
+			.filter((c) => c.rememberServer !== false)
+			.map((c) => (c.rememberToken === false ? { ...c, token: '' } : c)),
+		session: clusters.filter((c) => c.rememberServer === false || c.rememberToken === false)
+	};
+}
+
+export function mergeFromStorage(
+	local: CustomCluster[],
+	session: CustomCluster[]
+): CustomCluster[] {
+	const sessionTokens = new Map(session.map((c) => [c.id, c.token]));
+	return [
+		...local.map((c) => (c.token ? c : { ...c, token: sessionTokens.get(c.id) ?? '' })),
+		...session.filter((s) => s.rememberServer === false && !local.some((c) => c.id === s.id))
+	];
+}
+
 function createClusterStore() {
 	// Load custom clusters from localStorage
 	let initialCustomClusters: CustomCluster[] = [];
@@ -38,10 +64,9 @@ function createClusterStore() {
 
 	if (browser) {
 		try {
-			const stored = localStorage.getItem(STORAGE_KEY);
-			if (stored) {
-				initialCustomClusters = JSON.parse(stored);
-			}
+			const read = (storage: Storage): CustomCluster[] =>
+				JSON.parse(storage.getItem(STORAGE_KEY) ?? '[]');
+			initialCustomClusters = mergeFromStorage(read(localStorage), read(sessionStorage));
 			const currentId = localStorage.getItem(CURRENT_CLUSTER_KEY);
 			if (currentId) {
 				initialCurrentClusterId = currentId;
@@ -64,7 +89,9 @@ function createClusterStore() {
 	const persistCustomClusters = (clusters: CustomCluster[]) => {
 		if (browser) {
 			try {
-				localStorage.setItem(STORAGE_KEY, JSON.stringify(clusters));
+				const { local, session } = splitForStorage(clusters);
+				localStorage.setItem(STORAGE_KEY, JSON.stringify(local));
+				sessionStorage.setItem(STORAGE_KEY, JSON.stringify(session));
 			} catch (e) {
 				console.error('Failed to save custom clusters to localStorage:', e);
 			}
@@ -148,7 +175,8 @@ function createClusterStore() {
 		async addCluster(
 			server: string,
 			token: string,
-			skipTLSVerify: boolean = true
+			skipTLSVerify: boolean = true,
+			remember: RememberOptions = {}
 		): Promise<CustomCluster> {
 			update((state) => ({ ...state, loading: true, error: null }));
 
@@ -183,7 +211,8 @@ function createClusterStore() {
 					token,
 					name: clusterInfo.name || new URL(server).hostname,
 					skipTLSVerify,
-					isCurrent: false
+					isCurrent: false,
+					...remember
 				};
 
 				update((state) => {
@@ -209,7 +238,8 @@ function createClusterStore() {
 			id: string,
 			server: string,
 			token: string,
-			skipTLSVerify: boolean = true
+			skipTLSVerify: boolean = true,
+			remember: RememberOptions = {}
 		): Promise<CustomCluster> {
 			update((state) => ({ ...state, loading: true, error: null }));
 
@@ -248,7 +278,8 @@ function createClusterStore() {
 								server,
 								token,
 								skipTLSVerify,
-								name: clusterInfo.name || new URL(server).hostname
+								name: clusterInfo.name || new URL(server).hostname,
+								...remember
 							};
 							return updatedCluster;
 						}
@@ -330,6 +361,7 @@ function createClusterStore() {
 		reset: () => {
 			if (browser) {
 				localStorage.removeItem(STORAGE_KEY);
+				sessionStorage.removeItem(STORAGE_KEY);
 				localStorage.removeItem(CURRENT_CLUSTER_KEY);
 			}
 			set({

@@ -1,33 +1,12 @@
-import { writable, get } from 'svelte/store';
+import { get } from 'svelte/store';
 import { browser } from '$app/env';
 import { clusterStore } from './cluster';
 
-// Create a writable store with an initial value of null
 const createAuthStore = () => {
-	const { subscribe, set } = writable<string | null>(null);
-
-	// On initialization, try to load the token from localStorage
-	if (browser) {
-		const storedToken = localStorage.getItem('k8s-token');
-		if (storedToken) {
-			set(storedToken);
-		}
-	}
+	// Older versions copied the active token here; tokens now live only with their cluster
+	if (browser) localStorage.removeItem('k8s-token');
 
 	return {
-		subscribe,
-		setToken: (token: string) => {
-			if (browser) {
-				localStorage.setItem('k8s-token', token);
-			}
-			set(token);
-		},
-		clearToken: () => {
-			if (browser) {
-				localStorage.removeItem('k8s-token');
-			}
-			set(null);
-		},
 		// Get current token from the current custom cluster
 		getCurrentToken: (): string | null => {
 			const state = get(clusterStore);
