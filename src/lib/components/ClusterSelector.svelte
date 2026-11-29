@@ -1,7 +1,7 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { Server, RefreshCw, AlertCircle, Plus, Edit2, X, Trash2 } from '@lucide/svelte';
 	import { clusterStore, type CustomCluster } from '#lib/stores/cluster.js';
-	import { authToken } from '#lib/stores/auth.js';
 	import { normalizeServerUrl } from '#lib/utils/serverUrl.js';
 
 	let clusterSwitching = $state(false);
@@ -10,6 +10,8 @@
 	let clusterServer = $state('');
 	let clusterToken = $state('');
 	let clusterSkipTLS = $state(true);
+	let clusterRememberServer = $state(true);
+	let clusterRememberToken = $state(true);
 	let clusterModalError = $state<string | null>(null);
 	let clusterModalLoading = $state(false);
 
@@ -20,12 +22,6 @@
 		if (newContextOrId && newContextOrId !== getCurrentClusterId()) {
 			clusterSwitching = true;
 			try {
-				// Check if it's a custom cluster and update authToken
-				const customCluster = $clusterStore.customClusters.find((c) => c.id === newContextOrId);
-				if (customCluster) {
-					authToken.setToken(customCluster.token);
-				}
-
 				await clusterStore.switchContext(newContextOrId);
 			} catch (err) {
 				console.error('Failed to switch cluster:', err);
@@ -37,6 +33,17 @@
 		}
 	}
 
+	function getCurrentCustomCluster(): CustomCluster | undefined {
+		return $clusterStore.customClusters.find((c) => c.id === $clusterStore.currentCustomClusterId);
+	}
+
+	onMount(() => {
+		// First visit, or a new session for a cluster whose token wasn't remembered
+		const current = getCurrentCustomCluster();
+		if (current && !current.token) openEditClusterModal(current);
+		else if ($clusterStore.customClusters.length === 0) openAddClusterModal();
+	});
+
 	async function refreshClusters() {
 		await clusterStore.fetchContexts();
 	}
@@ -46,6 +53,8 @@
 		clusterServer = '';
 		clusterToken = '';
 		clusterSkipTLS = true;
+		clusterRememberServer = true;
+		clusterRememberToken = true;
 		clusterModalError = null;
 		showClusterModal = true;
 	}
@@ -55,6 +64,8 @@
 		clusterServer = cluster.server;
 		clusterToken = cluster.token;
 		clusterSkipTLS = cluster.skipTLSVerify ?? true;
+		clusterRememberServer = cluster.rememberServer ?? true;
+		clusterRememberToken = cluster.rememberToken ?? true;
 		clusterModalError = null;
 		showClusterModal = true;
 	}
@@ -101,19 +112,28 @@
 
 		clusterModalLoading = true;
 		clusterModalError = null;
+		const hadUsableCluster = !!getCurrentCustomCluster()?.token;
+		const remember = {
+			rememberServer: clusterRememberServer,
+			rememberToken: clusterRememberServer && clusterRememberToken
+		};
 
 		try {
-			if (editingCluster) {
-				await clusterStore.updateCluster(
-					editingCluster.id,
-					normalizedServer,
-					clusterToken,
-					clusterSkipTLS
-				);
-			} else {
-				await clusterStore.addCluster(normalizedServer, clusterToken, clusterSkipTLS);
-			}
+			const saved = editingCluster
+				? await clusterStore.updateCluster(
+						editingCluster.id,
+						normalizedServer,
+						clusterToken,
+						clusterSkipTLS,
+						remember
+					)
+				: await clusterStore.addCluster(normalizedServer, clusterToken, clusterSkipTLS, remember);
 			closeClusterModal();
+			// Nothing could load before this, so switch to it and fetch everything again
+			if (!hadUsableCluster) {
+				clusterStore.switchToCustomCluster(saved.id);
+				window.location.reload();
+			}
 		} catch (err) {
 			// Extract detailed error message from API response
 			const response = (err as { response?: Response } | null)?.response;
@@ -340,6 +360,15 @@
 					<p class="mt-1 text-xs text-neutral-500">
 						Enter hostname/IP (defaults to port 6443) or paste full URL from kubeconfig
 					</p>
+					<label class="mt-2 flex items-center gap-2 text-xs text-neutral-400">
+						<input
+							type="checkbox"
+							bind:checked={clusterRememberServer}
+							disabled={clusterModalLoading}
+							class="h-4 w-4 rounded border-neutral-600 bg-neutral-700 text-cyan-500 focus:ring-cyan-500 focus:ring-offset-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
+						/>
+						Remember this cluster in this browser
+					</label>
 				</div>
 
 				<div>
@@ -355,6 +384,19 @@
 						class="w-full rounded border border-neutral-600 bg-neutral-700 px-3 py-2 text-sm text-neutral-100 focus:border-cyan-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
 						required
 					/>
+					<label class="mt-2 flex items-center gap-2 text-xs text-neutral-400">
+						<input
+							type="checkbox"
+							checked={clusterRememberServer && clusterRememberToken}
+							onchange={(e) => (clusterRememberToken = e.currentTarget.checked)}
+							disabled={clusterModalLoading || !clusterRememberServer}
+							class="h-4 w-4 rounded border-neutral-600 bg-neutral-700 text-cyan-500 focus:ring-cyan-500 focus:ring-offset-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
+						/>
+						Remember token in this browser
+					</label>
+					<p class="mt-1 text-xs text-neutral-500">
+						Anything not remembered is kept only until you close this tab.
+					</p>
 				</div>
 
 				<div class="flex items-center gap-2">
