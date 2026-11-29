@@ -206,7 +206,7 @@ function createClusterStore() {
 
 				const clusterInfo = await response.json();
 				const newCluster: CustomCluster = {
-					id: crypto.randomUUID(),
+					id: newClusterId(),
 					server,
 					token,
 					name: clusterInfo.name || new URL(server).hostname,
@@ -382,3 +382,11 @@ export const clusterStore = createClusterStore();
 export const currentCluster = derived(clusterStore, ($store) => {
 	return $store.contexts.find((ctx) => ctx.isCurrent) || null;
 });
+
+// crypto.randomUUID only exists in secure contexts (HTTPS or localhost); sk8r is often served over plain HTTP
+function newClusterId(): string {
+	if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+	return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
+		b.toString(16).padStart(2, '0')
+	).join('');
+}
